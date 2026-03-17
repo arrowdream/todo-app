@@ -1,0 +1,132 @@
+name: PR Check
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+    branches: [main, master, develop]
+
+jobs:
+  # ─────────────────────────────────────────────
+  # Job 1: 变更文件检测
+  # ─────────────────────────────────────────────
+  detect-changes:
+    name: Detect Changed Files
+    runs-on: ubuntu-latest
+    outputs:
+      frontend: ${{ steps.filter.outputs.frontend }}
+      backend: ${{ steps.filter.outputs.backend }}
+      tests: ${{ steps.filter.outputs.tests }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Filter changed paths
+        id: filter
+        uses: dorny/paths-filter@v3
+        with:
+          filters: |
+            frontend:
+              - 'frontend/**'
+            backend:
+              - 'backend/**'
+            tests:
+              - 'tests/**'
+              - 'playwright.config.js'
+
+  # ─────────────────────────────────────────────
+  # Job 2: 前端构建检查
+  # ─────────────────────────────────────────────
+  frontend-check:
+    name: Frontend Build Check
+    runs-on: ubuntu-latest
+    needs: detect-changes
+    if: needs.detect-changes.outputs.frontend == 'true'
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install dependencies
+        working-directory: frontend
+        run: npm ci
+
+      - name: Build (check for errors)
+        working-directory: frontend
+        run: npm run build
+
+  # ─────────────────────────────────────────────
+  # Job 3: 后端依赖和语法检查
+  # ─────────────────────────────────────────────
+  backend-check:
+    name: Backend Syntax Check
+    runs-on: ubuntu-latest
+    needs: detect-changes
+    if: needs.detect-changes.outputs.backend == 'true'
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+          cache-dependency-path: backend/package-lock.json
+
+      - name: Install dependencies
+        working-directory: backend
+        run: npm ci
+
+      - name: Syntax check (node --check)
+        run: |
+          node --check backend/server.js
+          node --check backend/config/database.js
+          node --check backend/middleware/auth.js
+          node --check backend/routes/auth.js
+          node --check backend/routes/todos.js
+
+  # ─────────────────────────────────────────────
+  # Job 4: PR 摘要注释
+  # ─────────────────────────────────────────────
+  pr-summary:
+    name: PR Summary
+    runs-on: ubuntu-latest
+    needs: [detect-changes, frontend-check, backend-check]
+    if: always()
+    permissions:
+      pull-requests: write
+
+    steps:
+      - name: Comment PR result
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const frontendChanged = '${{ needs.detect-changes.outputs.frontend }}' === 'true';
+            const backendChanged  = '${{ needs.detect-changes.outputs.backend }}'  === 'true';
+
+            const frontendStatus = frontendChanged
+              ? ('${{ needs.frontend-check.result }}' === 'success' ? '✅ 通过' : '❌ 失败')
+              : '⏭️ 未变更';
+            const backendStatus = backendChanged
+              ? ('${{ needs.backend-check.result }}' === 'success' ? '✅ 通过' : '❌ 失败')
+              : '⏭️ 未变更';
+
+            const body = `## 🔍 PR 自动检查结果
+
+            | 检查项 | 状态 |
+            |--------|------|
+            | 前端构建 (Vue3 + Vite) | ${frontendStatus} |
+            | 后端语法检查 (Node.js) | ${backendStatus} |
+
+            > 完整 E2E 测试将在合并到主分支后运行。`;
+
+            github.rest.issues.createComment({
+              issue_number: context.issue.number,
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              body
+            });
