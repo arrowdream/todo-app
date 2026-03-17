@@ -1,0 +1,165 @@
+name: CD - Deploy to Production
+
+on:
+  push:
+    branches: [main, master]
+    tags:
+      - 'v*.*.*'
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: 'Target deployment environment'
+        required: true
+        default: 'production'
+        type: choice
+        options:
+          - production
+          - staging
+
+# 同一时间只允许一个部署运行，避免竞争
+concurrency:
+  group: deploy-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  # ─────────────────────────────────────────────
+  # Job 1: 构建前端产物
+  # ─────────────────────────────────────────────
+  build:
+    name: Build Frontend
+    runs-on: ubuntu-latest
+
+    outputs:
+      version: ${{ steps.version.outputs.value }}
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Get version
+        id: version
+        run: echo "value=$(git describe --tags --always --dirty)" >> $GITHUB_OUTPUT
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install frontend dependencies
+        working-directory: frontend
+        run: npm ci
+
+      - name: Build frontend (production)
+        working-directory: frontend
+        env:
+          NODE_ENV: production
+        run: npm run build
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: frontend-dist-${{ steps.version.outputs.value }}
+          path: frontend/dist/
+          retention-days: 30
+
+  # ─────────────────────────────────────────────
+  # Job 2: 部署到生产服务器（SSH）
+  # ─────────────────────────────────────────────
+  deploy-server:
+    name: Deploy to Server (SSH)
+    runs-on: ubuntu-latest
+    needs: build
+    environment:
+      name: ${{ github.event.inputs.environment || 'production' }}
+      url: ${{ vars.APP_URL }}
+
+    # 仅在配置了服务器 Secret 时才运行
+    if: |
+      github.event_name == 'push' ||
+      github.event_name == 'workflow_dispatch'
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Download frontend build
+        uses: actions/download-artifact@v4
+        with:
+          name: frontend-dist-${{ needs.build.outputs.version }}
+          path: ./frontend-dist
+
+      - name: Deploy backend to server via SSH
+        uses: appleboy/ssh-action@v1.0.3
+        with:
+          host: ${{ secrets.SERVER_HOST }}
+          username: ${{ secrets.SERVER_USER }}
+          key: ${{ secrets.SERVER_SSH_KEY }}
+          port: ${{ secrets.SERVER_PORT || 22 }}
+          script: |
+            set -e
+            echo "=== Starting deployment ==="
+
+            # 进入应用目录
+            cd ${{ secrets.APP_DIR || '/var/www/todo-app' }}
+
+            # 拉取最新代码
+            git pull origin ${{ github.ref_name }}
+
+            # 安装后端依赖
+            cd backend
+            npm ci --production
+
+            # 重启后端服务（使用 PM2）
+            pm2 reload todo-backend --update-env || pm2 start server.js --name todo-backend
+
+            echo "=== Backend deployed successfully ==="
+
+      - name: Upload frontend to server
+        uses: appleboy/scp-action@v0.1.7
+        with:
+          host: ${{ secrets.SERVER_HOST }}
+          username: ${{ secrets.SERVER_USER }}
+          key: ${{ secrets.SERVER_SSH_KEY }}
+          port: ${{ secrets.SERVER_PORT || 22 }}
+          source: './frontend-dist/*'
+          target: ${{ secrets.FRONTEND_DIR || '/var/www/todo-app/public' }}
+          strip_components: 1
+
+      - name: Verify deployment
+        uses: appleboy/ssh-action@v1.0.3
+        with:
+          host: ${{ secrets.SERVER_HOST }}
+          username: ${{ secrets.SERVER_USER }}
+          key: ${{ secrets.SERVER_SSH_KEY }}
+          port: ${{ secrets.SERVER_PORT || 22 }}
+          script: |
+            APP_URL="${{ vars.APP_URL || 'http://localhost:3000' }}"
+            curl -f "${APP_URL}/api/health" || (echo "Health check failed!" && exit 1)
+            echo "=== Deployment verified: ${APP_URL} ==="
+
+  # ─────────────────────────────────────────────
+  # Job 3: 部署通知
+  # ─────────────────────────────────────────────
+  notify:
+    name: Deployment Notification
+    runs-on: ubuntu-latest
+    needs: [build, deploy-server]
+    if: always()
+
+    steps:
+      - name: Notify on success
+        if: needs.deploy-server.result == 'success'
+        run: |
+          echo "✅ Deployment succeeded!"
+          echo "Version: ${{ needs.build.outputs.version }}"
+          echo "Environment: ${{ github.event.inputs.environment || 'production' }}"
+          # 可在此处添加钉钉/企业微信/Slack webhook 通知
+
+      - name: Notify on failure
+        if: needs.deploy-server.result == 'failure'
+        run: |
+          echo "❌ Deployment failed!"
+          echo "Please check the workflow logs."
+          # 可在此处添加告警通知

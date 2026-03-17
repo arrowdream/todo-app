@@ -1,0 +1,80 @@
+{
+  "meta": {
+    "project_name": "frontend",
+    "analyzed_at": "2026-03-14T02:15:15",
+    "root": "E:\\CodeBuddy\\todo-app\\frontend",
+    "has_package_json": true,
+    "has_tsconfig": false,
+    "has_eslint_config": false,
+    "has_jest_config": false,
+    "total_js_ts_files": 8
+  },
+  "lint": {
+    "available": false,
+    "total_files": 0,
+    "error_count": 0,
+    "warning_count": 0,
+    "files": [],
+    "raw_error": "ESLint not installed. Run: npm install --save-dev eslint"
+  },
+  "complexity": {
+    "available": true,
+    "method": "heuristic",
+    "files": [
+      {
+        "path": "src\\utils\\security.js",
+        "complexity": 30,
+        "level": "high"
+      },
+      {
+        "path": "src\\locales\\en-US.js",
+        "complexity": 3,
+        "level": "low"
+      },
+      {
+        "path": "src\\utils\\request.js",
+        "complexity": 3,
+        "level": "low"
+      },
+      {
+        "path": "src\\main.js",
+        "complexity": 2,
+        "level": "low"
+      },
+      {
+        "path": "src\\locales\\ja-JP.js",
+        "complexity": 2,
+        "level": "low"
+      },
+      {
+        "path": "src\\locales\\zh-CN.js",
+        "complexity": 2,
+        "level": "low"
+      },
+      {
+        "path": "vite.config.js",
+        "complexity": 1,
+        "level": "low"
+      },
+      {
+        "path": "src\\locales\\index.js",
+        "complexity": 1,
+        "level": "low"
+      }
+    ],
+    "high_complexity_count": 1
+  },
+  "security": {
+    "available": true,
+    "issues": [],
+    "issue_count": 0
+  },
+  "coverage": {
+    "available": false,
+    "lines": null,
+    "statements": null,
+    "branches": null,
+    "functions": null,
+    "raw_error": "No coverage data found. Run tests with coverage first (e.g. jest --coverage)."
+  }
+}
